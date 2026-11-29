@@ -58,7 +58,8 @@ git push origin agent-v1.0.0
 
 Review the exact commit and remote before these commands. Wait for main CI to
 pass before creating/pushing the tag. The workflow also runs on pull requests
-and manual dispatch, where it builds downloadable CI artifacts without a release.
+and manual dispatch. An empty manual release_tag input builds CI artifacts only;
+an explicit release_tag checks out and builds that existing tag for publication.
 Only an `agent-v*` tag publishes; SDK tags never trigger firmware publication.
 Tag/VERSION mismatch fails before building. The firmware contains version and
 source commit in its startup message; dirty developer builds include `-dirty`.
@@ -79,3 +80,20 @@ has separate bounded owner/runtime evidence. Fresh identity onboarding, actual
 certificate renewal/reconnect, independent installation/restoration and Production
 public-MQTT migration remain separate acceptance work. Do not erase a working
 device/Dev instance to manufacture a fresh-install test.
+
+## Existing-tag recovery before release creation
+
+The first agent-v1.0.0 tag run built valid packages but failed before creating
+any release: download-artifact preserved the agent-v1.0.0 directory, while the
+publisher looked for SHA256SUMS at the download root. The publisher now enters
+the version directory explicitly.
+
+After the owner pushes the corrected workflow to main, open Actions > Public
+firmware > Run workflow, select main and enter agent-v1.0.0 in release_tag.
+The workflow definition comes from main; checkout/build sources come from the
+existing tag, and tag/VERSION agreement remains mandatory. It rebuilds guarded
+packages from that source, with actual build hashes in the manifests, then
+publishes only if no release or draft exists. A run with empty release_tag
+remains build-only. Do not delete, recreate or move agent-v1.0.0. Inspect the
+release inventory before dispatch; a partial existing release still requires
+separate operator recovery and is never overwritten by this workflow.

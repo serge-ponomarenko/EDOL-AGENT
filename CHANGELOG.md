@@ -18,5 +18,8 @@
 
 ### Fixed
 
+- Publish firmware from the version directory preserved by CI artifact transfer;
+  allow explicit manual publication from an existing tag without moving it.
+
 - Preserve Agent connectivity while the printer is unavailable and report Bambu
   state transitions without repeated expected connection diagnostics.
