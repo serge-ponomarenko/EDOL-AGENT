@@ -1,7 +1,7 @@
 #pragma once
 
 #include <PubSubClient.h>
-#include <WiFiClientSecure.h>
+#include "../util/SocketTlsClient.h"
 
 using MessageHandler =
     void (*)(const char *topic,
@@ -42,9 +42,16 @@ private:
 
     MessageHandler messageHandler_ = nullptr;
 
-    uint32_t lastMessageReceivedTime_;
+    uint32_t lastMessageReceivedTime_ = 0;
+    bool receivedReport_ = false;
+    bool attemptedConnection_ = false;
+    uint32_t lastAttemptFinished_ = 0;
+    String reportTopic_;
+    bool unavailableReported_ = false;
+    int lastFailureState_ = 0;
+    void reportUnavailable();
 
-    WiFiClientSecure secureClient_;
+    SocketTlsClient secureClient_;
     PubSubClient mqttClient_;
 
     String mqttHost_;

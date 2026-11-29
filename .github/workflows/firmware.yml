@@ -1,0 +1,77 @@
+name: Public firmware
+
+on:
+  push:
+    branches: [main]
+    tags: ['agent-v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: firmware-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements-build.txt
+      - name: Check source and tag
+        env:
+          TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
+        run: |
+          args=()
+          if [ -n "$TAG" ]; then args=(--tag "$TAG"); fi
+          python scripts/release_firmware.py --check "${args[@]}"
+      - name: Offline regression checks
+        run: python -B -m unittest discover -s test -p 'test_*.py'
+      - name: Guarded build and release packaging
+        run: python -B scripts/release_firmware.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: public-firmware-${{ github.sha }}
+          path: artifacts/agent-v*/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/agent-v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: public-firmware-${{ github.sha }}
+          path: release
+      - name: Publish once, preserving partial failures for inspection
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release
+          sha256sum -c SHA256SUMS
+          # List failure is fatal too; an API/auth failure must never imply absence.
+          gh api --paginate "repos/$GH_REPO/releases" --jq '.[].tag_name' > /tmp/release-tags
+          if grep -Fxq "$TAG" /tmp/release-tags; then
+            echo 'Release already exists (including draft). Inspect it; no assets replaced.' >&2
+            exit 1
+          fi
+          gh release create "$TAG" --verify-tag --draft --title "EDOL Agent ${TAG#agent-v}" --notes 'Public firmware for ESP32 LOLIN D32 (4 MB). Choose app-only for an existing compatible Agent or new-board for a blank board. Verify SHA256SUMS, then read FLASHING.md inside the ZIP. SDK and final ELF TLS/date guards are required by the build. See the versioned README for setup and acceptance limits.'
+          gh release upload "$TAG" ./*.zip ./build-manifest.json ./SHA256SUMS
+          gh release edit "$TAG" --draft=false --latest
+          # On failure a draft/partial release may remain. Never auto-delete/retry it.

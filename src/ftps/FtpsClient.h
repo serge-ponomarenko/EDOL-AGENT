@@ -1,6 +1,6 @@
 #pragma once
 
-#include <WiFiClientSecure.h>
+#include "../util/SocketTlsClient.h"
 
 struct PassiveEndpoint
 {
@@ -26,9 +26,12 @@ public:
 
     bool downloadFile(
         const char *remoteFile,
-        Stream &output);
+        Stream &output, size_t expectedSize);
 
     void disconnect();
+    const char *lastFailure() const { return failure_; }
+    int lastReplyCode() const { return replyCode_; }
+    size_t transferredBytes() const { return transferred_; }
 
 private:
     int sendCommand(const char *command);
@@ -43,7 +46,11 @@ private:
 
     bool openDataConnection(const PassiveEndpoint &endpoint);
 
-    WiFiClientSecure control_;
+    SocketTlsClient control_;
     String lastReply_;
-    WiFiClientSecure data_;
+    SocketTlsClient data_;
+    const char *failure_ = "NONE";
+    int replyCode_ = -1;
+    size_t transferred_ = 0;
+    bool fail(const char *stage) { failure_ = stage; return false; }
 };

@@ -3,6 +3,9 @@
 #include <Arduino.h>
 
 #include "../config/ConfigManager.h"
+#include "../util/ScopeExit.h"
+#include "../util/BambuConnectLogScope.h"
+#include <esp32-hal-log.h>
 
 BambuMqttClient *BambuMqttClient::instance_ =
     nullptr;
@@ -12,7 +15,10 @@ BambuMqttClient::BambuMqttClient()
 {
     mqttClient_.setBufferSize(8192);
 
-    lastMessageReceivedTime_ = millis();
+    // WiFiClientSecure uses seconds; MQTT CONNACK/read timeout is also seconds.
+    secureClient_.setTimeout(2);
+    secureClient_.setHandshakeTimeout(3);
+    mqttClient_.setSocketTimeout(2);
 
     instance_ = this;
 }
@@ -25,6 +31,13 @@ void BambuMqttClient::setMessageHandler(
 
 bool BambuMqttClient::connect()
 {
+    if (isConnected()) return true;
+    receivedReport_ = false;
+    auto completed = [this]() {
+        attemptedConnection_ = true;
+        lastAttemptFinished_ = millis();
+    };
+    ScopeExit<decltype(completed)> finishAttempt(completed);
     secureClient_.setInsecure();
 
     mqttHost_ =
@@ -37,9 +50,12 @@ bool BambuMqttClient::connect()
     mqttClient_.setCallback(
         mqttCallback);
 
-    Serial.println("Connecting to Bambu MQTT...");
+    log_d("Connecting to Bambu MQTT...");
+#if defined(ARDUHAL_LOG_LEVEL) && ARDUHAL_LOG_LEVEL >= 4
     uint32_t startTime = millis();
+#endif
 
+    BambuConnectLogScope printerDiagnostics;
     bool connected =
         mqttClient_.connect(
             ConfigManager::getEdolAgentId().c_str(),
@@ -48,26 +64,25 @@ bool BambuMqttClient::connect()
 
     if (!connected)
     {
-        Serial.printf(
-            "MQTT connect failed. rc=%d\n",
-            mqttClient_.state());
-        Serial.printf(
-            "Bambu MQTT connect failed after %lu ms\n",
-            millis() - startTime);
+        reportUnavailable();
+        log_d("Bambu MQTT connect failed: rc=%d elapsed_ms=%lu", mqttClient_.state(), millis() - startTime);
         return false;
     }
 
-    String topic =
-        String("device/") + ConfigManager::getBambuPrinterSerial() + "/report";
+    reportTopic_ = String("device/") + ConfigManager::getBambuPrinterSerial() + "/report";
+    if (!mqttClient_.subscribe(reportTopic_.c_str()))
+    {
+        disconnect();
+        reportUnavailable();
+        Serial.println("Bambu MQTT subscription failed");
+        return false;
+    }
 
-    mqttClient_.subscribe(topic.c_str());
+    unavailableReported_ = false;
+    lastFailureState_ = 0;
+    Serial.println("Bambu MQTT connected");
 
-    Serial.println("Connected to Bambu MQTT");
-    lastMessageReceivedTime_ = millis();
-
-    Serial.printf(
-        "Bambu MQTT connected after %lu ms\n",
-        millis() - startTime);
+    log_d("Bambu MQTT connected after %lu ms", millis() - startTime);
     return true;
 }
 
@@ -108,6 +123,8 @@ void BambuMqttClient::mqttCallback(
         return;
     }
 
+    if (length == 0 || strcmp(topic, instance_->reportTopic_.c_str()) != 0) return;
+    instance_->receivedReport_ = true;
     instance_->lastMessageReceivedTime_ = millis();
 
     instance_->messageHandler_(
@@ -123,7 +140,7 @@ bool BambuMqttClient::isConnected()
 
 bool BambuMqttClient::isHealthy()
 {
-    if (!isConnected())
+    if (!isConnected() || !receivedReport_)
     {
         return false;
     }
@@ -144,26 +161,30 @@ void BambuMqttClient::reconnectIfNeeded()
         return;
     }
 
-    static uint32_t lastReconnectAttempt = 0;
-
-    if (millis() - lastReconnectAttempt < Config::MQTT_RECONNECT_INTERVAL_MS)
-    {
-        return;
-    }
-
-    lastReconnectAttempt = millis();
-
-    Serial.println(
-        "Bambu MQTT unhealthy. Reconnecting...");
-
-    mqttClient_.disconnect();
-
+    reportUnavailable();
+    // Cool down after completion, not before a potentially blocking attempt.
+    if (attemptedConnection_ && millis() - lastAttemptFinished_ < 30000) return;
+    log_d("Bambu MQTT retry");
     connect();
 }
 
 void BambuMqttClient::disconnect()
 {
+    receivedReport_ = false;
     mqttClient_.disconnect();
 
     secureClient_.stop();
+}
+
+void BambuMqttClient::reportUnavailable()
+{
+    if (!unavailableReported_)
+    {
+        Serial.println("Bambu printer unavailable; retrying in background");
+        unavailableReported_ = true;
+    }
+    int state = mqttClient_.state();
+    if (state > 0 && state != lastFailureState_)
+        Serial.printf("Bambu MQTT rejected connection: rc=%d\n", state);
+    lastFailureState_ = state;
 }

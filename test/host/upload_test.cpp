@@ -79,7 +79,7 @@ int main()
     assert(upload.begin("x", 0));
     socketState.hasResponse = false;
     assert(!upload.finish());
-    assert(fakeMillis >= 10000);
+    assert(fakeMillis >= 60000 && fakeMillis <= 60100);
     assert(!socketState.connected);
 
     reset();
@@ -88,6 +88,12 @@ int main()
     socketState.connected = false;
     assert(!upload.finish());
     assert(fakeMillis == 0);
+
+    reset();
+    assert(upload.begin("x", 0));
+    socketState.responseReadyAt = 15000;
+    assert(upload.finish());
+    assert(fakeMillis >= 15000 && fakeMillis < 60000);
 
     reset();
     socketState.connectOk = false;

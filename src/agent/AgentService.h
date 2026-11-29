@@ -1,9 +1,12 @@
 #pragma once
 
+#include <atomic>
+#include <functional>
 #include "../ftps/FtpsClient.h"
 #include "../http/HttpUploadClient.h"
 #include "../camera/CameraClient.h"
 #include "../mqtt/AgentEventPublisher.h"
+#include "../mqtt/BambuMqttClient.h"
 
 enum class ModelUploadFailureReason
 {
@@ -30,7 +33,8 @@ public:
         FtpsClient &ftpsClient,
         HttpUploadClient &uploadClient,
         CameraClient &cameraClient,
-        AgentEventPublisher &eventPublisher);
+        AgentEventPublisher &eventPublisher,
+        BambuMqttClient &printerTelemetry);
 
     bool uploadModel(
         const String &fileName);
@@ -43,6 +47,7 @@ public:
     void processSnapshotScheduler();
 
     bool isCameraHealthy() const;
+    void setSnapshotRequest(std::function<void()> request) { snapshotRequest_ = request; }
 
 private:
     bool connectToPrinter();
@@ -51,9 +56,11 @@ private:
     HttpUploadClient &uploadClient_;
     CameraClient &cameraClient_;
     AgentEventPublisher &eventPublisher_;
+    BambuMqttClient &printerTelemetry_;
+    std::function<void()> snapshotRequest_;
 
     uint32_t lastSnapshotMillis_ = 0;
-    bool lastSnapshotSuccess_ = false;
+    std::atomic<bool> lastSnapshotSuccess_{false};
     bool snapshotSchedulerEnabled_ = false;
 
     AgentOperation currentOperation_ = AgentOperation::NONE;

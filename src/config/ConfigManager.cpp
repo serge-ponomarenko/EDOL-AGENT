@@ -1,4 +1,7 @@
 #include "ConfigManager.h"
+#if EDOL_AGENT_SECURE_BUILD
+#include "../security/AgentCredentialStore.h"
+#endif
 
 Preferences ConfigManager::preferences;
 bool ConfigManager::isInitialized = false;
@@ -16,6 +19,9 @@ void ConfigManager::clearAll()
 {
     begin();
     preferences.clear();
+#if EDOL_AGENT_SECURE_BUILD
+    AgentCredentialStore::clear();
+#endif
 }
 
 bool ConfigManager::isProvisioned()
@@ -27,6 +33,12 @@ bool ConfigManager::isProvisioned()
         preferences.isKey("wf_pass") &&
         preferences.isKey("edol_id") &&
         preferences.isKey("edol_pass");
+#if EDOL_AGENT_SECURE_BUILD
+    AgentIdentity identity;
+    provisioned = preferences.isKey("wf_ssid") && preferences.isKey("wf_pass")
+        && preferences.isKey("bambu_host") && preferences.isKey("bambu_ser") && preferences.isKey("bambu_code")
+        && AgentCredentialStore::load(identity);
+#endif
 
     Serial.printf(
         "Provisioned=%s\n",
@@ -95,7 +107,12 @@ String ConfigManager::getWifiPassword()
 
 String ConfigManager::getEdolAgentId()
 {
+#if EDOL_AGENT_SECURE_BUILD
+    AgentIdentity identity;
+    return AgentCredentialStore::load(identity) ? identity.id : String("");
+#else
     return readStringWithFallback("edol_id", Config::EDOL_AGENT_ID);
+#endif
 }
 
 String ConfigManager::getEdolAgentPassword()
@@ -183,6 +200,14 @@ void ConfigManager::setBambuSettings(const String &serial, const String &accessC
     preferences.putString("bambu_ser", serial);
     preferences.putString("bambu_code", accessCode);
     preferences.putString("bambu_host", host);
+}
+
+bool ConfigManager::setDiscoveredMqtt(const String &host, uint16_t port)
+{
+    begin();
+    if (preferences.putString("edol_m_host", host) == 0 || preferences.putUInt("edol_m_port", port) == 0)
+        return false;
+    return getEdolMqttHost() == host && getEdolMqttPort() == port;
 }
 
 void ConfigManager::setAdvancedSettings(

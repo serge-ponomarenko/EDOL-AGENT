@@ -5,12 +5,33 @@
 
 FakeSerial Serial;
 FakeSocket socketState;
+FakeMqttState mqttState;
 uint32_t fakeMillis = 0;
 
 enum class Failure { NONE, CONNECT, LOGIN, PROTECTION, DIRECTORY, SIZE, BEGIN, STREAM, FINISH, AUTH, FRAME };
 Failure failure = Failure::NONE;
 unsigned ftpStops = 0, cameraStops = 0, httpStops = 0, finishes = 0;
 unsigned completed = 0, failed = 0;
+size_t httpBytes = 0;
+bool telemetryConnected = true, reconnectOk = true;
+bool ftpLive = false, cameraLive = false, httpLive = false;
+unsigned telemetryPauses = 0, telemetryResumes = 0;
+
+void assertTransferBudget()
+{
+    assert(telemetryConnected);
+}
+
+BambuMqttClient::BambuMqttClient() = default;
+bool BambuMqttClient::isConnected() { return telemetryConnected; }
+void BambuMqttClient::disconnect() { ++telemetryPauses; telemetryConnected = false; }
+bool BambuMqttClient::connect()
+{
+    assert(!ftpLive && !cameraLive && !httpLive); // Release bulk TLS before reconnecting.
+    ++telemetryResumes;
+    telemetryConnected = reconnectOk;
+    return reconnectOk;
+}
 
 String ConfigManager::getFtpsDirectory() { return "/"; }
 String ConfigManager::getEdolAgentId() { return "example-agent"; }
@@ -20,25 +41,32 @@ void AgentEventPublisher::publishModelUploadStarted(const String &) {}
 void AgentEventPublisher::publishModelUploadCompleted(const String &) { ++completed; }
 void AgentEventPublisher::publishModelUploadFailed(const String &, const char *) { ++failed; }
 
-bool FtpsClient::connect() { return failure != Failure::CONNECT; }
+bool FtpsClient::connect() { assertTransferBudget(); ftpLive = failure != Failure::CONNECT; return ftpLive; }
 bool FtpsClient::login() { return failure != Failure::LOGIN; }
 bool FtpsClient::initializeProtection() { return failure != Failure::PROTECTION; }
 bool FtpsClient::changeDirectory(const char *) { return failure != Failure::DIRECTORY; }
 bool FtpsClient::getFileSize(const char *, size_t &size) { size = 3; return failure != Failure::SIZE; }
-bool FtpsClient::downloadFile(const char *, Stream &) { return failure != Failure::STREAM; }
-void FtpsClient::disconnect() { ++ftpStops; }
+bool FtpsClient::downloadFile(const char *, Stream &out, size_t size) {
+    assert(size == 3);
+    const uint8_t bytes[] = {1, 2, 3};
+    assert(out.write(bytes, 3) == 3);
+    assert(httpBytes == 2); // Core cannot accept before FTP completion.
+    return failure != Failure::STREAM;
+}
+void FtpsClient::disconnect() { ++ftpStops; ftpLive = false; }
 
-bool HttpUploadClient::begin(const char *, size_t) { return failure != Failure::BEGIN; }
-bool HttpUploadClient::beginSnapshotUpload(const char *, size_t) { return failure != Failure::BEGIN; }
-size_t HttpUploadClient::write(const uint8_t *, size_t count) { return count; }
-size_t HttpUploadClient::write(uint8_t) { return 1; }
-bool HttpUploadClient::finish(uint16_t) { ++finishes; return failure != Failure::FINISH; }
-void HttpUploadClient::abort() { ++httpStops; }
+bool HttpUploadClient::prepare() { assertTransferBudget(); httpLive = true; return true; }
+bool HttpUploadClient::begin(const char *, size_t) { assertTransferBudget(); httpBytes = 0; httpLive = failure != Failure::BEGIN; return httpLive; }
+bool HttpUploadClient::beginSnapshotUpload(const char *, size_t) { return begin(nullptr, 0); }
+size_t HttpUploadClient::write(const uint8_t *, size_t count) { httpBytes += count; return count; }
+size_t HttpUploadClient::write(uint8_t) { ++httpBytes; return 1; }
+bool HttpUploadClient::finish(uint16_t) { assert(!ftpLive && !cameraLive); ++finishes; return failure != Failure::FINISH; }
+void HttpUploadClient::abort() { ++httpStops; httpLive = false; }
 
-bool CameraClient::connect() { return failure != Failure::CONNECT; }
+bool CameraClient::connect() { assertTransferBudget(); cameraLive = failure != Failure::CONNECT; return cameraLive; }
 bool CameraClient::authenticate() { return failure != Failure::AUTH; }
 size_t CameraClient::readSnapshotSize() { return failure == Failure::FRAME ? 0 : 3; }
-void CameraClient::disconnect() { ++cameraStops; }
+void CameraClient::disconnect() { ++cameraStops; cameraLive = false; }
 bool CameraClient::streamSnapshot(uint32_t, std::function<bool(const uint8_t *, size_t)> handler)
 {
     const uint8_t bytes[] = {1, 2, 3};
@@ -52,7 +80,8 @@ int main()
     CameraClient camera;
     EdolMqttClient mqtt;
     AgentEventPublisher events(mqtt);
-    AgentService agent(ftp, http, camera, events);
+    BambuMqttClient telemetry;
+    AgentService agent(ftp, http, camera, events, telemetry);
     for (auto stage : {Failure::CONNECT, Failure::LOGIN, Failure::PROTECTION,
                        Failure::DIRECTORY, Failure::SIZE, Failure::BEGIN,
                        Failure::STREAM, Failure::FINISH})
@@ -81,5 +110,6 @@ int main()
         assert(agent.uploadSnapshot());
         assert(agent.isCameraHealthy());
     }
+    assert(telemetryPauses == 0 && telemetryResumes == 0 && telemetryConnected);
     std::cout << "PASS: model/snapshot failure paths, HTTP health, resource and operation release\n";
 }

@@ -1,0 +1,9 @@
+{
+  "version": "esp32-arduino2.0.17-dynamic-date-v1",
+  "url": "https://github.com/serge-ponomarenko/EDOL-AGENT/releases/download/sdk-esp32-arduino2.0.17-dynamic-date-v1/edol-esp32-arduino2.0.17-dynamic-date-v1.tar.gz",
+  "filename": "edol-esp32-arduino2.0.17-dynamic-date-v1.tar.gz",
+  "sha256": "8846281ce5d930568b407a28b2eb4981d4a805b22b2eb3dbf8666f4baa39b402",
+  "size": 52813081,
+  "platform": "espressif32@6.13.0",
+  "framework": "3.20017.241212+sha.dcc1105b"
+}

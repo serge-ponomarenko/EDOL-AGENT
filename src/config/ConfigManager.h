@@ -43,6 +43,7 @@ public:
     static void setWifiSettings(const String &ssid, const String &password);
     static void setEdolSettings(const String &agentId, const String &agentPassword);
     static void setBambuSettings(const String &serial, const String &accessCode, const String &host);
+    static bool setDiscoveredMqtt(const String &host, uint16_t port);
     static void setAdvancedSettings(
         const String &edolMqttHost,
         uint16_t edolMqttPort,

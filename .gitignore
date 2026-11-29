@@ -28,5 +28,14 @@ Config.local.h
 /logs/
 /dumps/
 /secrets/
+/stage9-restoration/
 __pycache__/
 .vscode/
+
+# Reviewed release-owned public roots are source assets, not instance trust.
+!include/public-roots.pem
+# Keep local tool environments and generated SDK/release inputs out of history.
+.venv/
+/sdk-artifacts/
+/artifacts/
+/edol-esp32-dynamic-sdk.tar.gz

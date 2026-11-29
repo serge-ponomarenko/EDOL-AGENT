@@ -1,7 +1,8 @@
 # EDOL Agent POC
 
 > Historical proposal. The current Arduino/PlatformIO implementation includes
-> camera relay and does not implement the secure cloud transport proposed here.
+> camera relay, secure pairing and verified public EDOL TLS. This earlier proposal
+> is not the current protocol/build contract.
 > See the root README for actual behavior and security limitations.
 
 ## Executive Summary
